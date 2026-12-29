@@ -34,7 +34,7 @@ flowchart LR
     Sidecar -->|Violation / Tainted| Tarpit["Built-In Seeded Tarpit + Canary Minting"]
     Tarpit -->|Tier 2/3 Redacted JSONL| F2B["Fail2Ban / Alert Webhook"]
     Admin["Localhost / Internal Only (127.0.0.1)"] -.->|Config & Metrics| Sidecar
----
+```
 
 ## Key Security & Engineering Highlights
 
