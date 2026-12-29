@@ -1,128 +1,133 @@
-# Tardigrade (Future Plans, Still Under Active Development)
+# Tardigrade
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.12+-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-Async_Proxy-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Docker](https://img.shields.io/badge/Docker-Self--Hosted-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
+**The Drop-In Agentic Tarpit & API Workflow Sidecar**
 
-A self-hosted Python reverse proxy (**FastAPI, SQLite, Docker**) that silently diverts automated attack agents into a fake copy of your web app. It enforces normal request order, mimics the app's errors, and plants canary API keys to catch reuse—leaving real users untouched.
+![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)
+![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Async_Proxy-009688.svg?logo=fastapi&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Self--Hosted-2496ED.svg?logo=docker&logoColor=white)
 
-**UNDER DEVELOPMENT**
+Status: **under active development.** V1 is in progress. The repo will hold code, tests and docs as each step lands.
 
-> **Zero application code changes. Zero defender-side LLM costs. Zero central telemetry.**
+Tardigrade is a self-hosted Python reverse proxy that sits in front of a real web app or API. It quietly moves automated attack agents into a fake copy of the app. Real users stay untouched.
 
----
+**Zero app code changes. Zero defender-side LLM costs. Zero central telemetry.**
 
 ## Why This Project Exists
 
-Autonomous offensive AI frameworks (such as ARTEX) can recon, probe, and chain web/API vulnerabilities in minutes. Traditional WAFs respond with noisy `403 Forbidden` or `429 Too Many Requests` errors, which gives autonomous agents immediate feedback to pivot, rotate IPs, or change payloads.
+Autonomous offensive tools (such as ARTEX) can map, probe and chain web and API weaknesses in minutes. A normal WAF replies with a clear `403 Forbidden` or `429 Too Many Requests`. That reply tells the agent to pivot, rotate IPs or change its payloads.
 
-**Tardigrade** takes a deception-first approach:
-1. **Positive-Security Workflow Graph:** Enforces expected parent-child navigation on sensitive routes (`/admin`, `/export`, `/checkout`, `/refund`) without touching normal browsing.
-2. **Silent Tarpit Diversion:** Out-of-order probes are quietly routed into a deterministic, app-mimicking tarpit seeded with indistinguishable `sk_live_...` canary credentials.
-3. **High-Signal Containment:** When an agent replays a minted canary against a real endpoint, Tardigrade logs a PII-redacted critical incident and triggers automated, expiring IP bans via **Fail2Ban**.
+Tardigrade uses deception first:
 
----
+1. **Workflow Graph:** Enforces expected parent-child order on sensitive routes (`/admin`, `/export`, `/checkout`, `/refund`).
+2. **Tarpit Diversion:** Bad requests go to a seeded, app-mimicking decoy with fake `sk_live_...` canary keys.
+3. **Containment:** When an agent replays a canary on a real route, Tardigrade logs a redacted incident and can write an expiring IP ban for Fail2Ban.
 
-## Architecture Overview
+## Architecture
 
-Tardigrade runs as an HTTP sidecar behind standard edge TLS termination (NGINX, Caddy, Traefik, AWS ALB, or Kubernetes Ingress—never bound directly to port 443).
+Tardigrade runs behind standard edge TLS termination (NGINX, Caddy, Traefik, AWS ALB, Kubernetes Ingress). It never binds to port 443 directly.
 
 ```mermaid
 flowchart LR
-    Client["Client / AI Agent"] -->|HTTPS :443| Edge["Edge Proxy (NGINX / Caddy / ALB)"]
-    Edge -->|HTTP| Sidecar["Tardigrade Sidecar (FastAPI / Uvicorn)"]
-    Sidecar -->|Valid Workflow| App["Real App (Internal Network)"]
-    Sidecar -->|Violation / Tainted| Tarpit["Built-In Seeded Tarpit + Canary Minting"]
-    Tarpit -->|Tier 2/3 Redacted JSONL| F2B["Fail2Ban / Alert Webhook"]
-    Admin["Localhost / Internal Only (127.0.0.1)"] -.->|Config & Metrics| Sidecar
+    Client["Client / AI Agent"] -->|"HTTPS :443"| Edge["Edge Proxy (NGINX / Caddy / ALB)"]
+    Edge -->|"HTTP"| Sidecar["Tardigrade Sidecar (FastAPI / Uvicorn)"]
+    Sidecar -->|"Valid Workflow"| App["Real App (Internal Network)"]
+    Sidecar -->|"Violation / Tainted"| Tarpit["Seeded Tarpit + Canary Minting"]
+    Tarpit -->|"Tier 2/3 Redacted JSONL"| F2B["Fail2Ban / Alert Webhook"]
+    Admin["Admin Listener (127.0.0.1 only)"] -.->|"Config & Metrics"| Sidecar
 ```
 
-## Key Security & Engineering Highlights
+### The 3-Check Core
 
-Designed to be production-grade rather than a proof-of-concept honeypot:
+Every request on a monitored route passes three fast in-memory checks. A failure taints the session and sends it to the tarpit.
 
-* **10 ms p99 Latency Budget:** Benchmarked (`bench.py`) to add **≤ 10 ms at p99** on normal pass-through traffic. Live SQLite WAL state runs on SSD; workflow checks evaluate `method + path` only.
-* **Match Normalized, Forward Original:** Canonicalizes URLs (`..`, `//`, percent-encoding) to prevent rule bypasses while forwarding the original raw path and query string upstream so signed URLs and app routing never break.
-* **Real-User Safe by Default:**
-  * Unauthenticated or expired requests pass through to the real app for authentic `401`/`302` handling.
-  * Supports multi-tab browsing, page reloads, and HMAC-hashed machine/API allowlists.
-  * Ships with `--observe-only` mode to measure `"sessions that hit a rule"` before enabling active diversion.
-  * **Fail-Open Design:** Internal proxy errors fail open so production traffic stays up (built to run as 2+ replicas behind an edge proxy).
-* **Kerckhoffs-Safe Mimicry & Self-DoS Protection:** Zero hardcoded decoy strings in the public repo. Decoys are seeded per domain via `HMAC-SHA256(SECRET_KEY, domain)`, wrapped in the real app's error envelope (`fingerprint.json`), and bounded by a 100-slot global semaphore with per-session caps and a `~40 ms` latency floor.
-* **Privacy & Secret Hygiene:** Scrubs `Cookie`, `Set-Cookie`, `password`, `token`, and non-canary `Authorization` headers **at capture** (before touching memory or disk). Session keys and allowlist tokens are stored as HMAC hashes—never plaintext.
-* **Isolated Control Plane:** Admin endpoints (config reload, canary list, metrics) bind strictly to `127.0.0.1` / internal network and are never exposed on the public listener.
+* **Check 1, Order (Workflow Graph):** Checks `method + path` parent-child rules on sensitive routes. Paths are canonicalized (`..`, `//`, percent-encoding) for matching. The original raw path and query string go upstream. Unauthenticated or expired requests pass straight to the real app for a real `401` or `302`. Multi-tab use, reloads and bookmarks stay safe. A TTL-bound taint mark on `(anonymous cookie + User-Agent)` stops an attacker who re-authenticates with stolen credentials.
+* **Check 2, Rate:** Per-IP and per-session token buckets. On a burst, Tardigrade delays the reply and returns `429` with a long `Retry-After`.
+* **Check 3, Payload:** Cached regex and shape checks on allowed routes. It catches quotes, SQL and comment markers, unexpected parameter names, large fields and deep JSON. Limits: 64 KB raw body, 128 KB decompressed body (`gzip`, `deflate`, `br`, `zstd`), 16 JSON nesting levels. Per-route `free_text_fields` exempt real prose fields.
+* **Recon and correlation:** Distinct `404` rates and directory sweep shapes across all routes. A small correlation window over `(client IP, header order hash, User-Agent)` catches many workers that split probes across sessions.
 
----
+### Trusted Edge IP Handling
 
-## 3-Tier Low-Noise Alerting & Containment
+The client IP is only as good as the edge proxy in front of it.
 
-| Tier | Trigger | Automated Action | SOC Alert? |
-| :--- | :--- | :--- | :--- |
-| **Tier 1** | Workflow graph violation on a protected route | Log + silently divert session to tarpit | **No** *(weekly sampling counter)* |
-| **Tier 2** | Client follows fake error breadcrumb into decoy route | Stall in maze + save redacted transcript (`0600`) | **Low / Bundled** |
-| **Tier 3** | Client replays minted `sk_live_...` canary on any real route | Collapse incident + write to Fail2Ban jail (expiring IP ban) | **Yes (Critical, rate-limited)** |
+* `trusted_proxies` in `config.yaml` is a CIDR list.
+* Forwarded headers (`X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`) are used only when the direct peer is in that list.
+* IPv4-mapped IPv6 addresses (`::ffff:1.2.3.4`) unwrap to IPv4 first. IPv4 then normalizes to `/32`, true IPv6 to `/64`. These go into the allowlist check, the rate buckets and the Fail2Ban output.
 
-*Note: Tier 3 cooldowns and global hourly caps mute duplicate webhook pages to prevent alert-flooding, while **never** muting local JSONL/SQLite logs.*
+### Tarpit and Canaries
 
----
+* **Path-seeded decoys:** Each unknown path gets a deterministic response seeded with `HMAC-SHA256(SECRET_KEY, domain + path)`. Status codes, body size and headers follow the real app's `fingerprint.json`. Different paths give different replies. A repeat probe of one path gives identical bytes.
+* **Realistic timing:** Tarpit delays come from a rolling sample of the last 200 real upstream latencies.
+* **Two tarpit modes:** Slow drip (varied errors or `429` + `Retry-After`) and a human-check page.
+* **Self-DoS guardrails:** 100-slot global semaphore, per-session slot caps of 5 to 10.
+* **Durable canaries:** New `sk_live_...` canaries are written to SQLite WAL at once, with a `placement` tag. A crash never loses a Tier 3 alert. Lures such as `/.env` and `/.git/config` hold only the tagged canary and plain placeholder values. The lure list is a config option and is off by default in `--observe-only`.
+
+### Hot State
+
+Rate buckets, sliding windows and taint flags live in memory. A background task flushes them to SQLite WAL every 1 to 2 seconds. A normal request never waits on a disk write. Canary rows write at once because minting is rare.
+
+## Alerting and Containment
+
+All sensitive headers (`Cookie`, `Set-Cookie`, `password`, `token`, non-canary `Authorization`) are redacted at capture, before memory or disk. Session keys and allowlist tokens are stored only as HMAC hashes. The admin listener binds to `127.0.0.1` only.
+
+| Tier | Trigger | Action | SOC alert? |
+| --- | --- | --- | --- |
+| **1** | Order, rate or payload violation | Log and silently divert to tarpit | **No** (weekly sampling counter) |
+| **2** | Client follows a decoy breadcrumb | Stall in maze, save redacted transcript (`0600`) | **Low / bundled** |
+| **3** | Canary replayed on any real route | Collapsed incident, Fail2Ban jail line | **Yes** (Critical, rate-limited) |
+
+Tier 3 has per-canary cooldowns and an hourly cap on webhook pages. Local JSONL and SQLite logs are never muted.
+
+Fail2Ban support is a config switch. The default only logs the ban line. When enabled, it writes `/32` IPv4 and `/64` IPv6 entries, checks `allowlist_ips` first, uses short bans of 15 to 30 minutes to protect shared NAT and mobile users, and emits an event on every ban.
 
 ## Tech Stack
 
 | Component | Technology |
-| :--- | :--- |
-| **Proxy & Tarpit Core** | Python 3.12+, FastAPI, Uvicorn, `httpx`, Pydantic, PyYAML |
-| **State & Canary Store** | SQLite (WAL mode) behind a pluggable `StateStore` interface |
-| **Deployment & Isolation** | Docker, Docker Compose (agnostic to NGINX, Caddy, Traefik, K8s, or systemd) |
-| **Containment & Alerting** | Fail2Ban (expiring bans), structured JSONL (`0600`), generic webhook stub |
-| **Local Red-Team Harness** | Mock vulnerable FastAPI app + automated ARTEX-style attack script |
+| --- | --- |
+| Proxy and tarpit core | Python 3.12+, FastAPI, Uvicorn, `httpx`, Pydantic, PyYAML |
+| State and canary store | SQLite (WAL mode) behind a pluggable `StateStore` interface |
+| Decompression | `brotli`, `zstandard` |
+| Deployment | Docker, Docker Compose, optional Caddy profile |
+| Containment and alerts | Fail2Ban log writer (optional), structured JSONL (`0600`), generic webhook |
+| Red-team harness (Step 5) | Mock vulnerable FastAPI app, attack script, local ARTEX and Ollama run |
 
----
+## Threat Model and Scope
 
-## Quickstart (60-Second Local Demo)
+Full details will live in `THREAT_MODEL.md` and `SECURITY.md`, added in Step 1.
 
-Run the full sidecar in front of the included mock vulnerable app on your local machine:
-
-```bash
-# 1. Clone the repository
-git clone [https://github.com/gustavobalaguera/tardigrade.git](https://github.com/gustavobalaguera/tardigrade.git)
-cd tardigrade
-
-# 2. Start the sidecar and isolated mock backend
-docker compose up --build -d
-
-# 3. Run the automated attack simulation (recon -> violation -> decoy -> canary reuse)
-python scripts/attack_sim.py
-```
-
-### Verify Performance & Clean Uninstall
-```bash
-# Verify the <= 10 ms p99 latency budget on normal traffic
-python scripts/bench.py
-
-# Clean uninstall: stopping the sidecar restores direct app access with zero app changes
-docker compose stop proxy
-```
-
----
-
-## Threat Model & Scope
-
-Security tools should be honest about their boundaries. Full details live in [`THREAT_MODEL.md`](THREAT_MODEL.md) and [`SECURITY.md`](SECURITY.md).
-
-* **In Scope:** Out-of-order API probing, semantic auth/2FA bypass attempts, automated scanner/agent recon, and post-probe credential pivots against web apps and APIs.
-* **Out of Scope:** Off-platform canary reuse (e.g., an attacker testing a minted key directly against Stripe or GitHub without passing through the proxy), attackers using valid pre-stolen credentials inside a full headless browser, and direct cloud IAM abuse.
-
----
+* **In scope:** Out-of-order API probing, semantic auth and 2FA bypass attempts, automated scanner and agent recon, and credential pivots against web apps and APIs.
+* **Out of scope:** TCP and port scans below HTTP, off-platform canary reuse, valid pre-stolen credentials used fully in order, and memory-corruption or zero-day bugs hit through valid requests.
+* **Known V1 limits:** Taint state is in memory. A crash or restart clears it, so an attacker starts clean. State is also not shared across two or more replicas without Redis or sticky sessions. Both are planned for V2.
 
 ## Roadmap
 
-* **V1 (Current MVP):** Dual-listener FastAPI proxy core, Pydantic-validated `config.yaml`, path normalization test suite, workflow graph engine, seeded tarpit with `fingerprint.json` mimicry, SQLite canary store, Fail2Ban filter, `--observe-only` mode, and `bench.py` / `attack_sim.py`.
-* **V2 (Planned):** `sidecar init` & `sidecar doctor` CLI, external preflight secret scanning (invoking user-installed TruffleHog/Betterleaks), 24-hour passive Learning Mode, hot-reloadable `virtual_patches` rules, and an owned-domain `crt.sh` subdomain coverage scanner.
-* **V3 (Future):** Optional Rust (`axum`/`tokio`) single-binary sidecar and self-hosted Cloudflare Workers + D1 edge deployment.
+Each V1 step ends with a verification gate.
 
-## License & Authorized Use
+**V1 (in progress), Core Sidecar and ARTEX Benchmarks**
 
-Licensed under the **Apache License 2.0**. See [`LICENSE`](LICENSE) for details.
+1. **Foundation, config and proxy core:** Repo and governance files, Pydantic-validated `config.yaml`, IP normalizer, dual listeners (public proxy and `127.0.0.1` admin), path canonicalization, container layout. Gate: URL normalization tests pass, `bench.py` shows 10 ms or less p99 overhead.
+2. **The 3-check engine and recon detection:** Workflow graph, rate buckets, payload checks with encoding limits, recon and cross-worker correlation, in-memory hot state, `--observe-only` mode. Gate: zero false positives on real browser flows, bad traffic tainted, budget held.
+3. **Tarpit, fingerprinting and canaries:** `fingerprint.json` mimicry, sampled delays, seeded decoys, two tarpit modes, semaphore limits, durable canary minting, clean lures. Gate: same path gives same bytes, different paths vary, canary survives a restart.
+4. **Privacy, alerting and safe containment:** Redaction at capture, 3-tier alerting, optional Fail2Ban writer with allowlist and short bans. Gate: canary replay test passes end to end.
+5. **Red-team harness and ARTEX benchmarks:** Mock app, attack script, isolated ARTEX run with Ollama, published numbers (p99 delta, turns burned, tokens spent, canary hit rate, time to trap).
 
-*Disclaimer: Tardigrade is intended strictly for defending systems you own or have explicit written authorization to protect. Captured attacker transcripts are stored locally with redacted credentials.*
+**V2 (planned), UX, Adaptive Baselines and Virtual Patching**
+
+* `sidecar init` and `sidecar doctor` CLI.
+* Baseline learning from observe-only logs, with live session drift scoring.
+* Cross-task reputation store in SQLite, with optional ASN lookup.
+* Hot-reloadable `virtual_patches` and retroactive log replay.
+* Local-only status dashboard on `127.0.0.1`.
+* Shared state across replicas via Redis.
+
+**V3 (future), Separate Scale Option**
+
+* Optional Rust sidecar (`axum` / `tokio`) for very low memory and sub-millisecond overhead.
+
+A Cloudflare Workers deploy is a separate project. Python will not run there, and Workers limits how long a response can stay open, which the tarpit needs.
+
+## License and Authorized Use
+
+Licensed under the **Apache License 2.0**. The `LICENSE` file is added in Step 1.
+
+Tardigrade is meant only to defend systems you own or have written permission to protect. Captured attacker transcripts stay local, with credentials removed.
