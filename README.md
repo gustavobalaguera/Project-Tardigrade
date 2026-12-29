@@ -1,4 +1,4 @@
-# Tardigrade
+# Tardigrade (Future Plans, Still Under Active Development)
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -6,6 +6,8 @@
 [![Docker](https://img.shields.io/badge/Docker-Self--Hosted-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
 
 A self-hosted Python reverse proxy (**FastAPI, SQLite, Docker**) that silently diverts automated attack agents into a fake copy of your web app. It enforces normal request order, mimics the app's errors, and plants canary API keys to catch reuse—leaving real users untouched.
+
+**UNDER DEVELOPMENT**
 
 > **Zero application code changes. Zero defender-side LLM costs. Zero central telemetry.**
 
